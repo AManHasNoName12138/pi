@@ -1,6 +1,6 @@
 # Pi Linux / Windows 源码构建与官方版本隔离手册
 
-> 更新：2026-11-19。适用范围：本仓库的 Pi coding-agent CLI / TUI，Linux 与原生 Windows；不包含 p2 服务部署、远程 daemon 或浏览器应用。
+> 更新：2026-11-29。适用范围：本仓库的 Pi coding-agent CLI / TUI，Linux 与原生 Windows；不包含 p2 服务部署、远程 daemon 或浏览器应用。
 >
 > 源码基线：[`6b339afc92e1dc6574f3234e1850dff36c77294b`](https://github.com/AManHasNoName12138/pi/commit/6b339afc92e1dc6574f3234e1850dff36c77294b)，`@earendil-works/pi-coding-agent` 版本 `1.5.2`。后续更新源码时，应重新核对构建脚本、配置优先级和资源发现逻辑。
 
@@ -99,7 +99,9 @@ PI_DEV_ROOT/
 
 在准备好第 4 / 5 节的根目录后，将下面代码以 UTF-8 保存为根目录下的 **`pi-dev.mjs`**。它只使用 Node 内置模块，不需要提前安装依赖。
 
-它给子进程重新建立环境，保留 PATH、终端、系统目录、代理和 CA 证书设置；不继承 API key、云凭据、SSH agent、`PI_*` 覆盖、Node 预加载参数或 shell 启动脚本变量。PATH 仅在子进程内加入私有 Node。保留的 PATH 仍可能找到官方 `pi`，因此在开发环境里也应使用本文入口；不要让工具通过裸 `pi` 命令调用官方版。
+外层 Node 在执行 `pi-dev.mjs` 之前就会读取自己的环境变量。例如，继承的 `NODE_COMPILE_CACHE` 会先在旧目录创建缓存，子进程的环境重建来不及阻止它。因此第 4 / 5 节的 Node 包装函数会在启动前拒绝 `NODE_OPTIONS`、`NODE_COMPILE_CACHE`、`NODE_V8_COVERAGE` 和 `NODE_REDIRECT_WARNINGS`；版本检查与快照也通过同一个函数执行。另开开发终端并在其中清除这些变量后再继续；直接运行原始 Node 命令会绕过这项检查。
+
+隔离启动器给子进程重新建立环境，保留 PATH、终端、系统目录、代理和 CA 证书设置；不继承 API key、云凭据、SSH agent、`PI_*` 覆盖、Node 预加载参数或 shell 启动脚本变量。PATH 仅在子进程内加入私有 Node。保留的 PATH 仍可能找到官方 `pi`，因此在开发环境里也应使用本文入口；不要让工具通过裸 `pi` 命令调用官方版。
 
 默认生成 `defaultProjectTrust: "never"` 和关闭安装遥测的设置；已有开发设置不会被覆盖。需要项目扩展时，只在检查过的开发副本中调整信任。`PI_SKIP_VERSION_CHECK=1` 关闭版本检查；它不是所有网络访问的总开关。
 
@@ -277,23 +279,28 @@ mkdir "$PI_DEV_ROOT/tools/node"
 tar -xJf "$PI_DEV_ROOT/downloads/$PI_NODE_FILE" \
   -C "$PI_DEV_ROOT/tools/node" --strip-components=1 || exit 1
 PI_DEV_NODE="$PI_DEV_ROOT/tools/node/bin/node"
-test -z "${NODE_OPTIONS:-}" || { echo "Use a terminal without NODE_OPTIONS" >&2; exit 1; }
-"$PI_DEV_NODE" --version
+pi_dev_node() {
+  local name
+  for name in NODE_OPTIONS NODE_COMPILE_CACHE NODE_V8_COVERAGE NODE_REDIRECT_WARNINGS; do
+    if [ -n "${!name:-}" ]; then
+      echo "Use a development terminal without $name" >&2
+      return 1
+    fi
+  done
+  "$PI_DEV_NODE" "$@"
+}
+pi_dev_node --version || exit 1
 ```
 
 下载清单中的版本用于归档 URL，避免 `latest` 在两次请求间变动。保留清单与安装包以记录工具链版本；哈希核对用于检查下载内容，发布者真实性依赖 HTTPS 或自行核验 Node 发布签名。不要使用官方 Pi 的安装脚本来安装源码版。
 
 ### 4.3 保存启动器并完成构建
 
-先保存第 3 节的 `pi-dev.mjs`，再在当前 Bash 定义函数。函数不修改父 shell 的 `HOME`、PATH 或任何 Pi 环境变量；重开终端后需要重新设置 `PI_DEV_ROOT` / `PI_DEV_NODE` 并定义函数。
+先保存第 3 节的 `pi-dev.mjs`，再在当前 Bash 定义函数。它复用第 4.2 节的 `pi_dev_node`，不修改父 shell 的 `HOME`、PATH 或任何 Pi 环境变量；重开终端后需要重新设置 `PI_DEV_ROOT` / `PI_DEV_NODE` 并定义这两个函数。
 
 ```bash
 pi_dev() {
-  if [ -n "${NODE_OPTIONS:-}" ]; then
-    echo "Use a terminal without NODE_OPTIONS" >&2
-    return 1
-  fi
-  "$PI_DEV_NODE" "$PI_DEV_ROOT/pi-dev.mjs" "$@"
+  pi_dev_node "$PI_DEV_ROOT/pi-dev.mjs" "$@"
 }
 pi_dev paths
 ```
@@ -386,22 +393,29 @@ Expand-Archive -LiteralPath $PI_NODE_ZIP -DestinationPath (Join-Path $PI_DEV_ROO
 Move-Item -LiteralPath (Join-Path $PI_DEV_ROOT ('tools/' + $PI_NODE_FILE.Replace('.zip', ''))) `
     -Destination (Join-Path $PI_DEV_ROOT 'tools/node')
 $PI_DEV_NODE = Join-Path $PI_DEV_ROOT 'tools/node/node.exe'
-if ($env:NODE_OPTIONS) { throw 'Use a terminal without NODE_OPTIONS' }
-& $PI_DEV_NODE --version
-if ($LASTEXITCODE -ne 0) { throw 'Node failed' }
+function Invoke-PiDevNode {
+    foreach ($VariableName in @(
+        'NODE_OPTIONS', 'NODE_COMPILE_CACHE', 'NODE_V8_COVERAGE', 'NODE_REDIRECT_WARNINGS'
+    )) {
+        if ([Environment]::GetEnvironmentVariable($VariableName)) {
+            throw "Use a development terminal without $VariableName"
+        }
+    }
+    & $PI_DEV_NODE @args
+    if ($LASTEXITCODE -ne 0) { throw "Private Node exited with $LASTEXITCODE" }
+}
+Invoke-PiDevNode --version
 ```
 
 使用本地盘路径，不使用 UNC 路径；本文启动器的 `HOMEDRIVE` / `HOMEPATH` 按盘符路径设置。Windows ARM64 的 Node 包存在不代表每个依赖都有 ARM64 原生包；以安装/构建输出为准，必要时采用完整的一套 x64 工具链并确认系统支持仿真。
 
 ### 5.3 保存启动器并构建
 
-将第 3 节代码保存到 `$PI_DEV_ROOT\pi-dev.mjs`，然后定义函数。`Invoke-PiDev` 使用参数数组转交参数，出错立即抛出；不通过拼接命令字符串或 `cmd /c` 启动 npm，也不受 `npm.ps1` 执行策略影响。
+将第 3 节代码保存到 `$PI_DEV_ROOT\pi-dev.mjs`，然后定义函数。`Invoke-PiDev` 复用第 5.2 节的 `Invoke-PiDevNode`，使用参数数组转交参数，出错立即抛出；不通过拼接命令字符串或 `cmd /c` 启动 npm，也不受 `npm.ps1` 执行策略影响。
 
 ```powershell
 function Invoke-PiDev {
-    if ($env:NODE_OPTIONS) { throw 'Use a terminal without NODE_OPTIONS' }
-    & $PI_DEV_NODE (Join-Path $PI_DEV_ROOT 'pi-dev.mjs') @args
-    if ($LASTEXITCODE -ne 0) { throw "pi-dev exited with $LASTEXITCODE" }
+    Invoke-PiDevNode (Join-Path $PI_DEV_ROOT 'pi-dev.mjs') @args
 }
 Invoke-PiDev paths
 ```
@@ -433,7 +447,7 @@ Invoke-PiDev run --offline --no-extensions --no-skills --no-prompt-templates --n
 
 退出后用 `Invoke-PiDev run` 正常启动并单独登录。Pi 会优先寻找 Git for Windows 的 Bash；若安装在非常规位置，可在**开发版** `agent/settings.json` 中添加例如 `"shellPath": "D:\\Tools\\Git\\bin\\bash.exe"`，同时保留已有字段。不要修改官方设置，也不要把 Windows 系统里的旧 WSL `bash.exe` 当成 Git Bash。
 
-重开终端后重新设置根目录、私有 Node 路径和函数即可，无需把开发版命名成 `pi.exe` 或修改用户/系统 PATH。需要持久化函数时，用独立的开发启动脚本，避免覆盖已有官方 alias。
+重开终端后重新设置根目录、私有 Node 路径和这两个函数即可，无需把开发版命名成 `pi.exe` 或修改用户/系统 PATH。需要持久化函数时，用独立的开发启动脚本，避免覆盖已有官方 alias。
 
 ## 6. 两个平台都必须完成的隔离验收
 
@@ -493,8 +507,8 @@ Linux 示例（先把路径变量补全为实际值；所有路径必须绝对�
 ```bash
 PI_OFFICIAL_INSTALL_DIR='/replace/with/actual/official/install'
 test -e "$PI_OFFICIAL_INSTALL_DIR" || exit 1
-"$PI_DEV_NODE" "$PI_DEV_ROOT/snapshot.mjs" "$PI_DEV_ROOT/reports/before.json" \
-  "$PI_OFFICIAL_AGENT_DIR" "$PI_OFFICIAL_INSTALL_DIR"
+pi_dev_node "$PI_DEV_ROOT/snapshot.mjs" "$PI_DEV_ROOT/reports/before.json" \
+  "$PI_OFFICIAL_AGENT_DIR" "$PI_OFFICIAL_INSTALL_DIR" || exit 1
 ```
 
 Windows 示例：
@@ -502,9 +516,8 @@ Windows 示例：
 ```powershell
 $PI_OFFICIAL_INSTALL_DIR = 'C:\replace\with\actual\official\install'
 if (-not (Test-Path -LiteralPath $PI_OFFICIAL_INSTALL_DIR)) { throw 'Set the real installation path' }
-& $PI_DEV_NODE (Join-Path $PI_DEV_ROOT 'snapshot.mjs') (Join-Path $PI_DEV_ROOT 'reports/before.json') `
+Invoke-PiDevNode (Join-Path $PI_DEV_ROOT 'snapshot.mjs') (Join-Path $PI_DEV_ROOT 'reports/before.json') `
     $PI_OFFICIAL_AGENT_DIR $PI_OFFICIAL_INSTALL_DIR
-if ($LASTEXITCODE -ne 0) { throw 'Snapshot failed' }
 ```
 
 可在末尾继续添加额外的绝对路径。两次快照必须传入**相同路径、相同顺序**，并使用同一 Node 版本。记录读取失败会使脚本失败，不能把失败的清单当作隔离证据。若使用独立账户且开发账户无法读取官方目录，应由官方账户执行快照。
@@ -566,24 +579,24 @@ Invoke-PiDev npm config get prefix
 4. 退出后，在原终端检查 `HOME` / `USERPROFILE`、PATH、`PI_CODING_AGENT_DIR` 与 `PI_CODING_AGENT_SESSION_DIR`；它们应保持启动前的值。重新 `type -a pi` 或 `Get-Command pi -All`，官方命令解析应与基线相同。
 5. 关闭开发版不会按名字批量杀死所有 `pi`。不要使用 `pkill pi` / `taskkill /IM pi.exe` 来做并存测试；只退出当前界面或终止已确认的单个进程。扩展启动的外部服务需自行管理，它们不在本手册默认 CLI 进程模型内。
 
-这份入口对直接会话路径作了保守限制，目的是减少误操作，并不修改 Pi 本身的能力。为了避免自行解析整套 CLI 参数，限制也会拒绝在 `--` 后单独出现的同名参数字符串。确实需要导出开发会话时，应先审查输入/输出路径，在隔离账户内使用原 CLI；不要为了方便把官方目录加入启动器允许范围。
+这份入口对直接会话路径作了保守限制，目的是减少误操作，并不修改 Pi 本身的能力。为了避免自行解析整套 CLI 参数，限制也会拒绝在 `--` 后单独出现的同名参数字符串。PowerShell 调用函数时会消费裸 `--`，需要传给 Pi 时写成带引号的字面参数，例如 `Invoke-PiDev run '--' '- explain this'`。确实需要导出开发会话时，应先审查输入/输出路径，在隔离账户内使用原 CLI；不要为了方便把官方目录加入启动器允许范围。
 
 ### 6.4 比较官方数据是否发生变化
 
 仍保持官方版关闭，重新执行快照，输出改为 `after.json`。例如 Linux：
 
 ```bash
-"$PI_DEV_NODE" "$PI_DEV_ROOT/snapshot.mjs" "$PI_DEV_ROOT/reports/after.json" \
-  "$PI_OFFICIAL_AGENT_DIR" "$PI_OFFICIAL_INSTALL_DIR"
-cmp "$PI_DEV_ROOT/reports/before.json" "$PI_DEV_ROOT/reports/after.json"
+pi_dev_node "$PI_DEV_ROOT/snapshot.mjs" "$PI_DEV_ROOT/reports/after.json" \
+  "$PI_OFFICIAL_AGENT_DIR" "$PI_OFFICIAL_INSTALL_DIR" || exit 1
+cmp "$PI_DEV_ROOT/reports/before.json" "$PI_DEV_ROOT/reports/after.json" \
+  || { echo "Official manifests differ or could not be compared; inspect them" >&2; exit 1; }
 ```
 
 Windows：
 
 ```powershell
-& $PI_DEV_NODE (Join-Path $PI_DEV_ROOT 'snapshot.mjs') (Join-Path $PI_DEV_ROOT 'reports/after.json') `
+Invoke-PiDevNode (Join-Path $PI_DEV_ROOT 'snapshot.mjs') (Join-Path $PI_DEV_ROOT 'reports/after.json') `
     $PI_OFFICIAL_AGENT_DIR $PI_OFFICIAL_INSTALL_DIR
-if ($LASTEXITCODE -ne 0) { throw 'Snapshot failed' }
 $PI_BEFORE_HASH = (Get-FileHash (Join-Path $PI_DEV_ROOT 'reports/before.json') -Algorithm SHA256).Hash
 $PI_AFTER_HASH = (Get-FileHash (Join-Path $PI_DEV_ROOT 'reports/after.json') -Algorithm SHA256).Hash
 if ($PI_BEFORE_HASH -ne $PI_AFTER_HASH) { throw 'Official files changed; inspect the manifests' }
@@ -609,7 +622,7 @@ if ($PI_BEFORE_HASH -ne $PI_AFTER_HASH) { throw 'Official files changed; inspect
 
 `npm run check` 包含格式修正，会修改工作副本；先检查自己的工作区。遵守仓库 `AGENTS.md`，不要把全量 `npm test` 当成必要构建步骤；其中某些测试在存在凭据时可能触发真实服务。修改文档本身不需要跑应用检查。
 
-若需要直接运行 TypeScript，可研究仓库的 `pi-test.*` 与 `scripts/source-resolver.mjs`，但必须继续在本文隔离环境内执行。本文主流程使用编译后的 Node 入口，避免把直接源码运行和产物验证混在一起。
+若需要直接运行 TypeScript，可研究仓库的 `pi-test.*` 与 `packages/coding-agent/src/experimental/source-resolver.ts`，但必须继续在本文隔离环境内执行。本文主流程使用编译后的 Node 入口，避免把直接源码运行和产物验证混在一起。
 
 ### 7.2 更新源码
 
@@ -643,14 +656,17 @@ if ($PI_BEFORE_HASH -ne $PI_AFTER_HASH) { throw 'Official files changed; inspect
 | `min-release-age` 配置警告 | 根 `.npmrc` 含包管理器相关选项，不同 npm 版本支持不同；核对工具版本，不能把警告或失败包装为通过 |
 | 看得到官方登录 / 会话 | 立即退出，检查是否绕过启动器、继承配置、链接数据目录或导入了官方文件；重新做快照与路径探针 |
 | `External ancestor context` | 独立根之外有指令文件；换干净目录或独立账户，不删除原文件 |
+| `Use a development terminal without NODE_...` | 外层 Node 会提前读取该变量；另开开发终端并清除报错变量，保留官方终端配置 |
 | Windows 找不到 Bash | 安装 Git for Windows，或只在开发设置里指定它的 `bash.exe` |
 | Windows `EPERM` / 文件被占用 | 关闭开发进程，检查杀毒软件锁定与权限；不要通过管理员全局安装绕过 |
 | 两版版本号完全相同 | 正常；识别依据是入口、构建提交与数据路径，不是版本字符串 |
 | 登录 OAuth 时选择了官方账号 | 浏览器登录态不受子进程 HOME 隔离；使用独立浏览器配置/系统账户和测试账户 |
 
-**本文编写时的验证范围：**已核对所列源码基线的构建、路径、会话优先级、信任与资源发现实现。在 Linux / Node 24.22.1 上完成 35 项文档校验：3 个 Node 示例的语法、8 段 Bash 命令的语法、启动器参数与环境隔离、目录/链接越界拦截、会话路径限制、退出码、快照变更检测以及源码/文档链接。行为校验使用临时夹具 CLI，不代表 Pi 产品构建已经通过。
+**验证范围：**原版记录了 Linux / Node 24.22.1 上的 35 项文档校验，本轮没有复跑该 Linux 环境。2026-11-29 使用本机 Pi 1.7.0（deepseek/deepseek-v4-pro）对上述 1.5.2 源码基线做只读审查，并修正源码解析器路径和 Linux 对比失败处理。
 
-本次未执行完整依赖安装、完整产品构建、真实供应商登录、PowerShell 运行或原生 Windows 交互验证。第 6.2 节的真实 Pi 路径探针也需要在读者完成构建后运行。第 6 节是各自在目标机器上必须完成的验收步骤。
+本轮在 Windows / Node 24.16.0 / PowerShell 7.6.9 上补充验证了 3 个 JavaScript 示例、8 段 Bash 和 8 段 PowerShell 的语法，以及启动器参数、环境隔离、目录越界、退出码、快照检测和 PowerShell 参数转发；Bash 检查使用 Git for Windows。行为校验使用临时假 CLI 和临时数据，不代表 Pi 产品构建已经通过。
+
+本次未执行完整依赖安装、完整产品构建、真实供应商登录或真实 Pi 的原生 Windows 交互验收。第 6.2 节的真实 Pi 路径探针也需要在读者完成构建后运行。第 6 节是各自在目标机器上必须完成的验收步骤。
 
 ## 9. 固定源码索引
 
