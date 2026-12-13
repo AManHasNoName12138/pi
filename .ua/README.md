@@ -1,234 +1,238 @@
-# Pi 知识图谱与学习路线
+# Pi 知识图谱与源码导览
 
-完整的开发者入门指南见 [docs/UA_ONBOARDING.md](../docs/UA_ONBOARDING.md)，包含关键概念、文件地图和复杂度热点。
+这份图谱按一次请求在 Pi 中的流转组织阅读路线。从命令行参数、会话创建和模型调用入手，再跟踪工具执行、状态持久化和 p4 客户端连接。共覆盖 **7,581 个文件、25,866 个节点、84,366 条关系**，分为 **10 个架构层**。
 
-实际构建与并存操作见 [Linux / Windows 源码构建与官方版本隔离手册](../study-notes/Pi_Linux_Windows_Source_Build_and_Isolation_Guide.md)，包含独立启动器、数据路径核验和官方文件前后校验。
+分析基于 [`study-notes` 的合并提交 `efa439b5557b`](https://github.com/AManHasNoName12138/pi/commit/efa439b5557b21d76744d055cbb8548a7563c655)，包含 [上游 `main` 的 `e029fe4c21d8`](https://github.com/earendil-works/pi/commit/e029fe4c21d86dd47947e925aac775eab91bb0bd)。图谱与指纹记录的是生成前的源码快照，便于对照源码行号。
 
-Pi 是可扩展的智能体工具集，以 TypeScript monorepo 组织多模型 LLM 接口、通用 Agent 循环、编码 CLI、会话管理与终端界面，并提供 Chord 跨进程对象运行时、Durable 持久会话运行时、远程执行环境及 P2 应用。
+![Pi 中文架构总览](preview.png)
 
-分析源版本：[`6b339afc92e1`](https://github.com/AManHasNoName12138/pi/commit/6b339afc92e1dc6574f3234e1850dff36c77294b)。目标分支：`study-notes`。生成时间：2026-11-12T10:50:52.569Z。
+## 按问题选入口
 
-![架构总览与中文学习路线](preview.png)
+| 想弄清的问题 | 建议阅读顺序 |
+| --- | --- |
+| CLI 怎么创建会话？ | 从 [`cli.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/coding-agent/src/cli.ts) 进入 [`main`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/coding-agent/src/main.ts#L606)，查看参数处理与运行模式选择，再读 [`createAgentSessionFromServices`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/coding-agent/src/core/agent-session-services.ts#L220)。 |
+| 如何在自己的程序里使用 Pi？ | 先读 SDK 的 [`createAgentSession`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/coding-agent/src/core/sdk.ts#L191)，再看 [`AgentSession`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/coding-agent/src/core/agent-session.ts#L432) 如何接收输入和传递事件。 |
+| 一次模型响应为什么会接着调用工具？ | 沿 [`runLoop`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/agent/src/agent-loop.ts#L172) 查看消息和停止条件，在 [`executeToolCalls`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/agent/src/agent-loop.ts#L518) 跟踪工具结果，再对照 [`read.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/coding-agent/src/core/tools/read.ts)。 |
+| 会话如何保存和恢复？ | 先看 CLI 的 [`SessionManager`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/coding-agent/src/core/session-manager.ts#L999) 如何组织会话记录。研究持久任务时，再从 [`Durable scheduler`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/durable/src/harness/scheduler.ts) 入手。 |
+| p4 如何从本地服务进入会话进程？ | 从 [`startServer`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/apps/p4/src/server.ts#L187) 追到 [`startWorker`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/apps/p4/src/server.ts#L475) 和 [`runWorker`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/apps/p4/src/worker.ts#L37)。macOS 侧可对照 [`LocalSocket.swift`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/apps/p4-mac/PiKit/Sources/Pi/LocalSocket.swift) 与 [`local-socket.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/apps/p4/src/local-socket.ts)。 |
+| p4 的端口转发如何关联到当前会话？ | 先看 [`ports/worker.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/apps/p4/plugins/ports/worker.ts) 如何选择工具，再沿 [`portTools`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/apps/p4/plugins/ports/agent-tools.ts#L40) 查看机器选择和权限复核。Radius 的转发状态由 [`machineForwards`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/apps/p4/plugins/radius/machine-forwards.ts#L102) 同步。 |
 
+[开发者入门指南](../docs/UA_ONBOARDING.md) 与 [Linux 和 Windows 源码构建与数据隔离手册](../study-notes/Pi_Linux_Windows_Source_Build_and_Isolation_Guide.md) 保留了先前的 `6b339afc92e1` 基线。查看当前架构、数量和源码位置时，请使用本页的快照链接。
 
-## 浏览图谱
+## 本地浏览
 
-已安装 Understand-Anything 时，运行 `/understand-dashboard`。也可使用以下固定版本的源码方式（需要 Node.js ≥ 22、pnpm ≥ 10）；从本仓库根目录执行，打开终端输出的完整地址（包括 `?token=`）：
+已安装 Understand Anything 时，在项目根目录运行 `/understand-dashboard`。也可以使用下方命令，按本次验证的版本从源码启动面板。命令适用于 Bash，需要 Git、Node.js 和 pnpm。示例将工具放在项目的同级目录。
 
 ```bash
 PI_PROJECT_DIR="$(pwd)"
 git clone https://github.com/Egonex-AI/Understand-Anything.git ../understand-anything
-git -C ../understand-anything checkout 532a2e97dc007104f9a1b8d11b6cc16ae7c8cd3a
+git -C ../understand-anything checkout 772c02e7e29f686adeb863a6424ad34d119bc8bc
 pnpm --dir ../understand-anything install --frozen-lockfile --ignore-scripts
 pnpm --dir ../understand-anything --filter @understand-anything/core build
-GRAPH_DIR="$PI_PROJECT_DIR" pnpm --dir ../understand-anything/understand-anything-plugin/packages/dashboard exec vite --host 127.0.0.1
+GRAPH_DIR="$PI_PROJECT_DIR" pnpm --dir ../understand-anything --filter @understand-anything/dashboard exec vite --host 127.0.0.1
 ```
 
-本次环境已准备好 `/workspace/understand-anything`，只需最后一条启动命令并设置 `GRAPH_DIR=/workspace/pi`。v2.9.8 的预构建 viewer 下载地址在生成时返回 HTTP 404，因此这里使用技能支持的 Vite 备用方式。建议先从架构分层或学习路线进入，再搜索文件名；图谱包含函数和类，展开全部节点会比较密集。
-
-- [知识图谱数据](knowledge-graph.json)：交互面板的数据源。
-- [分析与校验报告](analysis-report.json)：覆盖范围、审查结果和限制。
-- [增量分析指纹](fingerprints.json)：覆盖全部扫描文件的基线。
-- [配置](config.json)：中文输出，未启用自动更新。
-
-## 覆盖范围与分析深度
-
-覆盖官方扫描器按内置排除规则发现的 **4,395 个文件**，生成 **14,309 个节点、40,452 条关系、10 个架构层、15 步学习路线**。内部导入关系完整收录 14,139 条；默认忽略的文件不在本次范围内。
-
-| 文件类别 | 数量 |
-| --- | ---: |
-| 代码 | 3,636 |
-| 配置 | 386 |
-| 基础设施 | 19 |
-| 文档 | 287 |
-| 脚本 | 14 |
-| 页面/样式 | 53 |
-
-| 节点类型 | 数量 |
-| --- | ---: |
-| `file` | 3,703 |
-| `function` | 9,083 |
-| `class` | 819 |
-| `service` | 9 |
-| `pipeline` | 22 |
-| `config` | 386 |
-| `document` | 287 |
-
-| 关系类型 | 数量 |
-| --- | ---: |
-| `contains` | 12,069 |
-| `imports` | 14,139 |
-| `calls` | 4,711 |
-| `exports` | 4,172 |
-| `tested_by` | 4,891 |
-| `documents` | 414 |
-| `depends_on` | 26 |
-| `configures` | 30 |
-
-**这是语义分析部分完成的图谱。** 早前并行语义分析及重试受到额度限制，保留了 606 个文件的语义说明；其余 3,789 个文件使用官方提取结果、符号和测试名称生成结构摘要。节点字段 `summarySource` 区分 `semantic-analysis` 与 `structure`。架构分层与学习路线另经分析，不应将所有函数摘要理解为逐行人工审查。
-
-结构摘要在交互面板中以“结构摘要：”开头，便于区分分析深度。扫描清单含本次生成的 `.ua/config.json` 分析配置，其余文件来自目标仓库。
-
-官方解析器为 4,276 个文件提取结构；另有 119 个文件只建立文件级节点，包含部分 HTML、CSS、二进制测试夹具及原生模块等。`calls` 仅覆盖能对应到本文件符号的静态调用，无法表达完整运行时调用链；`tested_by` 依据导入、路径约定等线索建立，不代表测试执行结果。独立配置、资源、夹具等可能没有关联边（740 个孤立节点），仍可搜索访问。
+打开终端打印的完整本地地址，保留 `?token=` 参数。先点架构层，再选文件查看相邻节点。学习模式提供 15 步导览。28 个导览文件带有 144 段按行讲解，其余 7,553 个文件提供概览。若工作目录已切换到更新的提交，用本页固定的源码链接核对行号。
 
 ## 架构分层
 
-| 层 | 文件级节点 | 职责 |
+| 架构层 | 文件 | 主要职责 |
 | --- | ---: | --- |
-| 数据契约与遥测基础层 | 279 | 以 pi-schema 的 JSON Schema 构造、类型推导与无 eval 校验，以及 pi-telemetry 的追踪、指标和适配器契约，为模型接口与跨进程运行时提供共同基础。 |
-| 模型接入与智能体循环层 | 496 | 以 pi-ai 统一模型目录、提供商鉴权和流式调用，并由 pi-agent-core 管理消息、状态与工具调用循环，供 CLI、Durable 和应用组合使用。 |
-| 工具协议与受控执行层 | 88 | 通过 pi-mcp 的独立客户端、传输与工具适配，以及 pi-codemode 仅能调用注入工具的 JavaScript 沙箱，为智能体提供可组合的工具接入与执行能力。 |
-| 终端界面层 | 126 | 由 pi-tui 提供差量渲染、输入编辑、组件与原生终端辅助能力，支撑编码代理和 p2 的终端交互。 |
-| Chord 跨进程对象运行时层 | 1,002 | 以 Chord 的契约、主机、对象引用、文档、存储和链路连接进程，并提供插件热更新、HTTP、Worker 以及 Web 和终端客户端的运行基础。 |
-| Durable 持久会话与任务层 | 295 | 在 Chord、模型接口与工具执行能力之上管理可恢复的会话、任务、文档和持久化状态，向 p2 等应用提供 Durable 代理运行时。 |
-| 远程执行环境层 | 47 | 由 pi-env 的 SSH 部署守护进程与 ExecutionEnv 客户端承接 Durable 的远程执行，并提供进程、文件和终端操作。 |
-| 编码代理命令行层 | 847 | 将模型与智能体循环、终端组件、MCP 和脚本工具组合为 pi CLI，提供交互、打印和 RPC 模式、会话管理、内置编码工具及扩展机制。 |
-| 产品应用与宿主层 | 1,068 | 承载组合 Chord、Durable、模型与执行环境的 p2 服务、插件和界面，以及 p2-mac 的 macOS 宿主和 p3 的设计与探索文件。 |
-| 工程自动化与评测层 | 159 | 汇集 monorepo 根配置与贡献文档、构建发布脚本、GitHub CI/CD、Nix 和开发扩展，并通过 pi-evals 与容器环境执行代理行为及文档评测。 |
+| 数据契约与遥测 | 279 | pi-schema 负责构造和校验 JSON Schema 并推导类型，pi-telemetry 为模型调用和跨进程通信提供追踪与指标接口。 |
+| 模型接入与智能体循环 | 532 | pi-ai 统一模型目录、认证和流式响应，pi-agent-core 管理消息状态并循环调用模型和工具。 |
+| 工具与执行环境 | 188 | pi-mcp 接入外部工具，pi-codemode 在 QuickJS 沙箱中运行模型生成的脚本，pi-env 通过守护进程提供本地和远程的文件、进程与终端操作。 |
+| 终端界面 | 133 | pi-tui 为 Pi 命令行和 p2 提供终端差量渲染、输入编辑、自动补全与交互组件。 |
+| Chord 跨进程运行时 | 1,237 | Chord 通过契约和对象引用连接不同进程，管理访问权限、共享状态、实时查询和插件热重载。 |
+| Durable 持久会话与任务 | 318 | Durable 基于 Chord 管理智能体会话、文档和后台任务，持久化运行状态以便中断后恢复。 |
+| Pi 命令行与 SDK | 883 | Pi 通过交互、打印、RPC 和 TypeScript SDK 提供编程智能体，统一管理会话、内置工具与扩展。 |
+| p2 自托管应用 | 1,175 | p2 通过自托管服务管理设备登录、会话和插件，提供 Web 界面、终端交互与 macOS 菜单栏客户端。 |
+| p4 本地服务与客户端 | 2,622 | p4 基于 Chord 和 Durable，在本地服务器、每个会话独立的工作进程和 React 页面中运行插件，并提供 macOS 与 Windows 客户端。 |
+| 工程自动化与评测 | 214 | 仓库根配置、文档和开发扩展支持日常开发，脚本、Nix 与 GitHub Actions 负责构建发布，pi-evals 在容器中评测智能体行为。 |
 
-下图直接来自各包 `package.json` 中声明的内部运行时依赖，箭头表示“依赖于”。它用于了解包边界；文件级导入、函数与测试关系见交互图谱。
+图中另有 6 个 Docker 构建阶段和 7 个 Makefile 任务，均与所在文件归入同一层。它们计入图节点，文件计数只按路径统计一次。
+
+<details>
+<summary>展开工作区包之间的直接依赖</summary>
+
+箭头从使用方指向它依赖的包。图中仅显示 `packages/*` 和 `apps/*` 的 `package.json` 在 `dependencies` 中明确声明的仓库内依赖。可以从 `apps/p4` 追到 `packages/durable` 与 `packages/chord`，再与命令行的依赖对照。
 
 ```mermaid
 flowchart TD
-  p0["packages/agent"]
-  p1["packages/ai"]
-  p2["packages/chord"]
-  p3["packages/codemode"]
-  p4["packages/coding-agent"]
-  p5["packages/durable"]
-  p6["packages/env"]
-  p7["packages/evals"]
-  p8["packages/mcp"]
-  p9["packages/schema"]
-  p10["packages/telemetry"]
-  p11["packages/tui"]
-  p12["apps/p2"]
-  p0 --> p1
-  p0 --> p9
-  p1 --> p9
-  p1 --> p10
-  p2 --> p9
-  p2 --> p10
-  p4 --> p0
-  p4 --> p1
-  p4 --> p3
-  p4 --> p8
-  p4 --> p11
-  p5 --> p2
-  p5 --> p1
-  p5 --> p3
-  p5 --> p9
-  p5 --> p10
-  p6 --> p2
-  p6 --> p5
-  p12 --> p2
-  p12 --> p1
-  p12 --> p3
-  p12 --> p5
-  p12 --> p6
-  p12 --> p8
-  p12 --> p9
-  p12 --> p11
+  w0["apps/p2"]
+  w1["apps/p4"]
+  w2["packages/agent"]
+  w3["packages/ai"]
+  w4["packages/chord"]
+  w5["packages/codemode"]
+  w6["packages/coding-agent"]
+  w7["packages/durable"]
+  w8["packages/env"]
+  w10["packages/mcp"]
+  w11["packages/schema"]
+  w12["packages/telemetry"]
+  w13["packages/tui"]
+  w0 --> w4
+  w0 --> w3
+  w0 --> w5
+  w0 --> w7
+  w0 --> w8
+  w0 --> w10
+  w0 --> w11
+  w0 --> w12
+  w0 --> w13
+  w1 --> w4
+  w1 --> w3
+  w1 --> w5
+  w1 --> w7
+  w1 --> w8
+  w1 --> w10
+  w1 --> w11
+  w2 --> w3
+  w2 --> w11
+  w3 --> w11
+  w3 --> w12
+  w4 --> w11
+  w4 --> w12
+  w6 --> w2
+  w6 --> w3
+  w6 --> w5
+  w6 --> w10
+  w6 --> w11
+  w6 --> w13
+  w7 --> w4
+  w7 --> w3
+  w7 --> w5
+  w7 --> w11
+  w7 --> w12
+  w8 --> w4
+  w8 --> w7
+  w10 --> w11
 ```
 
-## 学习路线
+</details>
 
-### 1. 项目概览与学习地图
+## 15 步源码导览
 
-先读 README，建立 Pi 作为可扩展智能体框架的整体认识，并区分交互式 CLI、打印模式、RPC 与 TypeScript SDK 的使用入口。它介绍的扩展、技能、提示模板和主题说明了项目如何适应不同工作流。后续先学习模型与工具基础，再追踪编码代理，最后进入 Chord、Durable 和 p2 的应用运行时。
+### 1. 从一次提问认识 Pi
 
-[README.md](../README.md)
+假设你在项目目录启动 Pi，输入“读一下 README 的前三十行，告诉我这个项目做什么”。这次请求需要智能体理解问题、调用文件工具，再根据读到的内容回答。先在 README 里找到交互、打印、RPC 和 TypeScript SDK 四种入口，接下来沿着交互路径追踪这次请求。
 
-### 2. 数据契约与遥测基础
+[`README.md`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/README.md)
 
-从概览中的共享库开始，阅读 pi-schema 与 pi-telemetry 的公共入口，认识工具参数、跨进程契约和运行观测所依赖的基础接口。pi-schema 汇总 JSON Schema 构造、类型推导与校验能力，pi-telemetry 提供与供应商无关的追踪和指标契约。先建立这些概念，有助于理解后续模型接口和应用运行时如何共享数据定义与观测方式。
+### 2. 命令行如何选择模式
 
-[packages/schema/src/index.ts](../packages/schema/src/index.ts) · [packages/telemetry/src/index.ts](../packages/telemetry/src/index.ts)
+从 cli.ts 进入 main，观察命令行参数怎样参与启动。把直接运行 pi 与通过管道传入文本的情形放在一起，沿 readPipedStdin、resolveAppMode 和 prepareInitialMessage 分别找出输入来源、运行模式和首条消息。这样就能区分启动时已有的文本和稍后在终端里输入的问题。
 
-### 3. 统一模型与提供商接口
+[`packages/coding-agent/src/cli.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/coding-agent/src/cli.ts) → [`packages/coding-agent/src/main.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/coding-agent/src/main.ts)
 
-在数据契约基础上，阅读 pi-ai 的核心类型与 Models 运行时，理解模型、消息、工具、提供商选项和使用量如何表达。Models 将模型目录、凭据、鉴权与请求分派集中到统一接口，是上层选择和调用模型的重要连接点。公共入口保留无副作用的核心类型与工具函数，而提供商工厂、实现和兼容入口通过独立子路径提供。
+### 3. 用 SDK 组装会话
 
-[packages/ai/src/index.ts](../packages/ai/src/index.ts) · [packages/ai/src/types.ts](../packages/ai/src/types.ts) · [packages/ai/src/models.ts](../packages/ai/src/models.ts)
+模式确定后，转到 SDK 的 createAgentSession，看看模型、工具与扩展如何组合成一个会话。把刚才的问题交给 AgentSession.prompt，再找到 AgentSession.subscribe，观察调用方怎样接收运行中的事件。打印模式和终端界面都能围绕这套会话接口组织输入输出。
 
-### 4. 消息驱动的智能体循环
+[`packages/coding-agent/src/core/sdk.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/coding-agent/src/core/sdk.ts) → [`packages/coding-agent/src/core/agent-session.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/coding-agent/src/core/agent-session.ts)
 
-理解模型接口后，沿 Agent 类型、底层循环和有状态 Agent 封装，观察模型输出如何进入工具执行并继续生成消息。底层循环处理流式输出、工具声明变化、顺序或并行执行、中断与事件发布，Agent 则维护消息、队列和运行生命周期。这个分工为后续 CLI 会话提供通用的执行基础。
+### 4. 从分支恢复上下文
 
-[packages/agent/src/types.ts](../packages/agent/src/types.ts) · [packages/agent/src/agent-loop.ts](../packages/agent/src/agent-loop.ts) · [packages/agent/src/agent.ts](../packages/agent/src/agent.ts)
+如果你在先前的对话中继续提问，模型应该看到哪些历史消息？从 SessionManager.appendMessage 追到 getBranch，再读 buildSessionContext，留意当前条目如何沿父链找到祖先。即使另一个分支也保存在会话文件中，它的回答也不会混入当前分支的上下文。
 
-### 5. MCP 工具与脚本执行
+[`packages/coding-agent/src/core/session-manager.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/coding-agent/src/core/session-manager.ts)
 
-有了智能体循环，再看工具能力如何从外部接入，并如何组合成脚本。MCP 客户端管理 JSON-RPC 请求与响应及工具调用，codemode 将工具 schema 转成脚本声明，并由宿主向隔离运行时注入可用工具。最后阅读 MCP 与 codemode 的组合示例，将协议接入、脚本执行和 Agent 工具循环联系起来。
+### 5. 跟踪智能体的两轮生成
 
-[packages/mcp/src/client.ts](../packages/mcp/src/client.ts) · [packages/codemode/src/declarations.ts](../packages/codemode/src/declarations.ts) · [packages/codemode/src/runtime/host.ts](../packages/codemode/src/runtime/host.ts) · [packages/agent/examples/mcp-codemode/main.ts](../packages/agent/examples/mcp-codemode/main.ts)
+有了上下文，就能跟着 Agent.runPromptMessages 进入智能体循环。假如第一轮模型请求读取 README，在 runLoop 中依次找出 streamAssistantResponse、executeToolCalls 和 createToolResultMessage。工具结果成为下一轮的输入，模型这时才能根据文件内容回答问题。
 
-### 6. 终端输入与界面渲染
+[`packages/agent/src/agent.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/agent/src/agent.ts) → [`packages/agent/src/agent-loop.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/agent/src/agent-loop.ts)
 
-掌握模型和工具执行后，补上 CLI 的交互基础：终端适配层管理输入输出与生命周期，TUI 运行基础组织焦点、输入、覆盖层和重绘。多行编辑器把光标、补全、历史和撤销转换为可渲染状态。理解这组职责后，就能在下一步区分界面交互与代理会话的运行逻辑。
+### 6. 模型请求与流式事件
 
-[packages/tui/src/tui.ts](../packages/tui/src/tui.ts) · [packages/tui/src/terminal.ts](../packages/tui/src/terminal.ts) · [packages/tui/src/components/editor.ts](../packages/tui/src/components/editor.ts)
+把上一站的 streamAssistantResponse 展开来看，先在 types.ts 对照请求选项、消息内容和流式事件。再读 createModels 和 ModelsImpl.stream，观察模型集合怎样找到服务商并派发请求。统一的事件结构让智能体能逐步接收回答，也能识别模型发出的工具调用。
 
-### 7. CLI 与 SDK 的组装入口
+[`packages/ai/src/types.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/ai/src/types.ts) → [`packages/ai/src/models.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/ai/src/models.ts)
 
-现在沿 cli 到 main，再到 SDK 的依赖路径，把前面认识的模型、工具和终端能力拼成可运行的编码代理。main 解析启动配置并选择 interactive、print 或 RPC 模式，createAgentSession 则组装模型运行时、资源、工具与会话管理器，供 CLI 和外部应用使用。结合 model-runtime 与 interactive-mode，观察模型服务和终端交互分别如何接入会话。
+### 7. 检查参数并读取文件
 
-[packages/coding-agent/src/cli.ts](../packages/coding-agent/src/cli.ts) · [packages/coding-agent/src/main.ts](../packages/coding-agent/src/main.ts) · [packages/coding-agent/src/core/sdk.ts](../packages/coding-agent/src/core/sdk.ts) · [packages/coding-agent/src/core/model-runtime.ts](../packages/coding-agent/src/core/model-runtime.ts) · [packages/coding-agent/src/modes/interactive/interactive-mode.ts](../packages/coding-agent/src/modes/interactive/interactive-mode.ts)
+模型给出了读文件的参数，程序还需要判断这些值能否用于执行。先读 pi-schema 的 compile 和 Validator，理解怎样按 JSON Schema 校验输入，再看 createReadToolDefinition 如何定义读取操作。沿 selectLinesFromStream 追踪“前三十行”这个条件，区分用户指定的行范围与工具自身的输出上限。
 
-### 8. 内置编码工具的执行边界
+[`packages/schema/src/validator.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/schema/src/validator.ts) → [`packages/coding-agent/src/core/tools/read.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/coding-agent/src/core/tools/read.ts)
 
-从 SDK 组装的工具集合继续下钻，阅读 read、write、edit 与 bash，理解模型请求怎样变成文件和进程操作。read 将文本或图像整理为模型可读结果，write 与 edit 分别处理内容写入和匹配文本修改，bash 连接执行环境、取消信号与输出收集。这一步把前面的通用工具循环落实为编码代理实际改变工作区的能力。
+### 8. 将外部工具接入循环
 
-[packages/coding-agent/src/core/tools/read.ts](../packages/coding-agent/src/core/tools/read.ts) · [packages/coding-agent/src/core/tools/write.ts](../packages/coding-agent/src/core/tools/write.ts) · [packages/coding-agent/src/core/tools/edit.ts](../packages/coding-agent/src/core/tools/edit.ts) · [packages/coding-agent/src/core/tools/bash.ts](../packages/coding-agent/src/core/tools/bash.ts)
+如果所需资料保存在外部服务中，同一轮工具执行还能怎样取得结果？从 McpClient.listTools 和 McpClient.callTool 了解 MCP 客户端怎样发现并调用远端工具。再看 createMcpToolDefinition 和 convertMcpResult，找出扩展怎样把远端工具及其返回内容转换成 Pi 能处理的形式。
 
-### 9. 扩展契约与资源加载
+[`packages/coding-agent/src/extensions/mcp/tools.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/coding-agent/src/extensions/mcp/tools.ts) → [`packages/mcp/src/client.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/mcp/src/client.ts)
 
-了解内置能力后，再看用户如何给同一会话增加行为。resource-loader 统一发现扩展、技能、提示模板、主题和项目指令文件，扩展类型定义宿主允许注册的 API 与事件，而 runner 负责执行事件处理器和命令。将资源发现、扩展契约与事件执行分开阅读，可以理解 README 中的可扩展性如何进入运行流程。
+### 9. 把回答逐步显示在终端
 
-[packages/coding-agent/src/core/resource-loader.ts](../packages/coding-agent/src/core/resource-loader.ts) · [packages/coding-agent/src/core/extensions/types.ts](../packages/coding-agent/src/core/extensions/types.ts) · [packages/coding-agent/src/core/extensions/runner.ts](../packages/coding-agent/src/core/extensions/runner.ts)
+回到开头的终端，沿 InteractiveMode.handleEvent 查看会话事件如何更新聊天内容。再转到 TuiBase.scheduleRender，观察界面如何安排重绘并更新有变化的部分。这样就能把模型逐步返回的文本和用户看到的屏幕变化对应起来。
 
-### 10. 会话树与上下文压缩
+[`packages/coding-agent/src/modes/interactive/interactive-mode.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/coding-agent/src/modes/interactive/interactive-mode.ts) → [`packages/tui/src/tui.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/tui/src/tui.ts)
 
-在工具和扩展之上，AgentSession 协调各运行模式共享的会话生命周期，把事件持久化、消息排队、工具执行与会话导航连接起来。session-manager 保存带父子关系的历史条目，并将当前分支投影为模型上下文；压缩与分支摘要则为长历史和分支切换准备后续请求所需的上下文。这组文件说明编码代理如何把一次次模型调用组织成可恢复、可分支的工作过程。
+### 10. p2 如何托管多个会话
 
-[packages/coding-agent/src/core/agent-session.ts](../packages/coding-agent/src/core/agent-session.ts) · [packages/coding-agent/src/core/session-manager.ts](../packages/coding-agent/src/core/session-manager.ts) · [packages/coding-agent/src/core/compaction/compaction.ts](../packages/coding-agent/src/core/compaction/compaction.ts) · [packages/coding-agent/src/core/compaction/branch-summarization.ts](../packages/coding-agent/src/core/compaction/branch-summarization.ts)
+现在把视角从一个终端移到自托管的 p2，想象两台设备分别打开不同会话。沿 startServer 看 HTTP 和 WebSocket 请求如何被路由到独立会话进程，再看 workerCore 怎样向插件提供执行环境、模型和 Durable 运行接口。追踪一次请求时，先确定它属于哪个会话，就能找到处理它的工作进程。
 
-### 11. Chord 对象与宿主契约
+[`apps/p2/src/hosts/server.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/apps/p2/src/hosts/server.ts) → [`apps/p2/src/runtime/worker.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/apps/p2/src/runtime/worker.ts)
 
-完成编码代理路线后，转向 p2 所依赖的跨进程应用基础 Chord，并重新使用第二步的数据契约概念。contracts 定义对象参数、成员、版本与主机归属，host 连接插件声明、对象实例、引用和生命周期，store 则提供存储、表与查询接口。配合被广泛引用的 context 入口，先认识对象、宿主、共享上下文和存储这些概念，为 Durable 的持久运行时建立词汇。
+### 11. Chord 如何激活对象
 
-[packages/chord/src/contracts/index.ts](../packages/chord/src/contracts/index.ts) · [packages/chord/src/host/index.ts](../packages/chord/src/host/index.ts) · [packages/chord/src/context/index.ts](../packages/chord/src/context/index.ts) · [packages/chord/src/store/index.ts](../packages/chord/src/store/index.ts)
+跨进程的插件调用需要找到目标对象，并确认它依赖的资源已经就绪。从 createHost 和 ChordHost.route 看宿主怎样组织插件与路由，再读 Attempt.activate，观察一次对象激活如何等待依赖。遇到插件重载时，可以回到 ChordHost.reload，沿同一组入口检查对象何时恢复可用。
 
-### 12. Durable 持久会话与调度
+[`packages/chord/src/host/host.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/chord/src/host/host.ts) → [`packages/chord/src/host/attempt.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/chord/src/host/attempt.ts)
 
-在 Chord、模型接口和工具能力之上，Durable 提供可恢复的会话、文档与任务运行时。先看公共入口，再对照 session 的提交和事务边界、harness 的恢复与分叉操作，以及 scheduler 的工作调度，理解持久状态如何参与代理执行。SQLite 的 Node 适配入口展示了这些会话能力连接本地数据库的位置。
+### 12. Durable 如何保存变更
 
-[packages/durable/src/index.ts](../packages/durable/src/index.ts) · [packages/durable/src/session/session.ts](../packages/durable/src/session/session.ts) · [packages/durable/src/harness/harness.ts](../packages/durable/src/harness/harness.ts) · [packages/durable/src/harness/scheduler.ts](../packages/durable/src/harness/scheduler.ts) · [packages/durable/src/storage/sqlite/node.ts](../packages/durable/src/storage/sqlite/node.ts)
+Chord 管理对象的运行期，Durable 则让会话变更能在进程结束后保留下来。从 createSession 进入 SessionImpl.commitWith，接着看 Writer.admit 怎样接收变更、批量写入并按顺序发布提交。回到 observeCommits，思考观察者在什么时点才能看到一次更新。
 
-### 13. 远程执行环境与守护进程
+[`packages/durable/src/session/session.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/durable/src/session/session.ts) → [`packages/durable/src/session/writer.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/durable/src/session/writer.ts)
 
-理解 Durable 的运行方式后，阅读 pi-env 如何把文件与命令操作接到远程机器。SSH 入口负责探测、信任和 daemon 部署启动，connection 关联协议请求与响应，remote-env 将这些能力适配为 Durable 的 ExecutionEnv。再对照 Rust daemon 的请求分派入口，就能理解代理逻辑与凭据留在本地主机时，工具操作如何在远端执行。
+### 13. p4 如何启动会话进程
 
-[packages/env/src/ssh.ts](../packages/env/src/ssh.ts) · [packages/env/src/connection.ts](../packages/env/src/connection.ts) · [packages/env/src/remote-env.ts](../packages/env/src/remote-env.ts) · [packages/env/daemon/src/main.rs](../packages/env/daemon/src/main.rs)
+带着对 Chord 和 Durable 的理解，再看 p4 如何把插件放进本地服务器和会话工作进程。沿 startServer 找到实例锁、数据库与服务端插件，再从 startWorker 转到 runWorker，定位会话锁、独立存储与就绪通知。把两类锁的作用范围标出来，就能分清哪些资源归服务器管理，哪些随会话进程退出而释放。
 
-### 14. p2 服务与会话宿主
+[`apps/p4/src/server.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/apps/p4/src/server.ts) → [`apps/p4/src/worker.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/apps/p4/src/worker.ts)
 
-带着 Chord、Durable 和执行环境的概念，最后进入 p2 的应用组装层。server 接受 HTTP 与 WebSocket 请求并把会话地址路由到对应 worker，worker 通过 IPC 连接服务器，并在会话的 Chord 存储上加载 Durable Harness 与插件 facet。结合公共 API 入口和 sessions 插件契约，观察共享库如何被组织为服务、会话进程与应用接口。
+### 14. 桌面窗口怎样承载页面
 
-[apps/p2/src/hosts/server.ts](../apps/p2/src/hosts/server.ts) · [apps/p2/src/hosts/worker.ts](../apps/p2/src/hosts/worker.ts) · [apps/p2/src/api/v1/index.ts](../apps/p2/src/api/v1/index.ts) · [apps/p2/plugins/sessions/contract.ts](../apps/p2/plugins/sessions/contract.ts)
+沿 p4 服务提供的页面继续看桌面端，先在 macOS 的 PiWindowModel 中追踪导航和窗口状态变化。再到 Windows 的 PageHost.StartAsync，看 WebView2 如何与窗口和页面模型连接。对照 failed 和 OnProcessFailed 分别处理的事件，看看页面导航出错和浏览器进程故障会怎样影响原生窗口。
 
-### 15. 工程配置与行为评测
+[`apps/p4-mac/PiKit/Sources/Window/PiWindowModel.swift`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/apps/p4-mac/PiKit/Sources/Window/PiWindowModel.swift) → [`apps/p4-windows/Pi/PageHost.cs`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/apps/p4-windows/Pi/PageHost.cs)
 
-完成两条运行路线后，回到根 package 配置和 CI 流程，理解 monorepo 的工作区、构建顺序、检查与交付如何支撑这些包协同演进。再看评测 harness 与 Dockerfile，认识编码代理评测入口及其依赖安装、资源准备和容器运行环境。把这些非代码配置与前面的运行模块对照，可以区分应用执行路径和工程验证路径，并找到继续学习或验证改动的位置。
+### 15. 检查构建与智能体行为
 
-[package.json](../package.json) · [.github/workflows/ci.yml](../.github/workflows/ci.yml) · [packages/evals/src/harness.ts](../packages/evals/src/harness.ts) · [packages/evals/docker/Dockerfile](../packages/evals/docker/Dockerfile)
+最后回到最初的读文件请求，想想如何判断一次改动有没有影响回答。打开 ci.yml，查看推送和拉取请求触发的检查、测试与预览包构建。再单独阅读评测程序中的 resolveModelSelection、seedWorkspace 和 toTranscriptEvents，思考如何固定模型和初始文件，再用运行记录核对工具调用及最终回答。
 
-## 生成与校验
+[`.github/workflows/ci.yml`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/.github/workflows/ci.yml) → [`packages/evals/src/harness.ts`](https://github.com/AManHasNoName12138/pi/blob/efa439b5557b21d76744d055cbb8548a7563c655/packages/evals/src/harness.ts)
 
-使用 [Understand-Anything v2.9.8](https://github.com/Egonex-AI/Understand-Anything/tree/532a2e97dc007104f9a1b8d11b6cc16ae7c8cd3a) 的 [understand 技能](https://github.com/Egonex-AI/Understand-Anything/blob/532a2e97dc007104f9a1b8d11b6cc16ae7c8cd3a/understand-anything-plugin/skills/understand/SKILL.md)。流程包含官方扫描、导入提取、191 批结构提取、470 个结果分片、官方合并、组装审查、架构分析、学习路线、官方内联校验与指纹生成。对官方已列出的 TypeScript/JavaScript 类方法补充了 AST 行号，并排除了 Dockerfile heredoc 中两条被误识别为构建阶段的 Python 导入语句。
+## 覆盖范围与校验
 
-最终通过官方 `KnowledgeGraphSchema` 及文件覆盖、完整导入、端点有效性、源码行号、分层和学习路线检查。未修改应用代码，未运行应用测试。完整警告及不支持符号提取的文件列表保存在 [analysis-report.json](analysis-report.json)。
+本次使用 [Understand Anything 的 `understand` 技能](https://github.com/Egonex-AI/Understand-Anything/blob/772c02e7e29f686adeb863a6424ad34d119bc8bc/understand-anything-plugin/skills/understand/SKILL.md)，按仓库[忽略规则](.understandignore)和扫描器默认规则全量分析。分析时间为 `2026-12-13T00:03:21.993Z`。扫描到的 7,581 个文件均有唯一的主节点、中文概览和增量指纹。
 
-如需重新完整生成，在支持该技能的助手中运行 `/understand --full --language zh`；后续运行 `/understand` 可利用指纹与保留的扫描清单进行增量分析。`intermediate/`、`tmp/` 与清理归档均由本目录的 `.gitignore` 排除。
+| 文件类别 | 代码 | 配置 | 文档 | 基础设施 | 数据 | 脚本 | 标记与样式 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 文件数 | 6,589 | 459 | 307 | 20 | 0 | 82 | 124 |
 
-`.understandignore` 已排除本次生成的图谱、报告和临时文件，防止后续扫描把分析产物再次纳入图谱；原扫描包含的 `.ua/config.json` 仍保留。
+| 节点类型 | 数量 | 关系类型 | 数量 |
+| --- | ---: | --- | ---: |
+| `function` | 16,751 | `imports` | 24,992 |
+| `file` | 6,795 | `contains` | 22,935 |
+| `class` | 1,521 | `calls` | 13,349 |
+| `config` | 460 | `tested_by` | 8,980 |
+| `document` | 307 | `exports` | 7,494 |
+| `pipeline` | 24 | `depends_on` | 4,273 |
+| `service` | 8 | `documents` | 1,493 |
+|  |  | `configures` | 722 |
+|  |  | `inherits` | 93 |
+|  |  | `triggers` | 29 |
+|  |  | `defines_schema` | 4 |
+|  |  | `deploys` | 2 |
+
+- 扫描器识别的 **24,992 条内部导入**逐条匹配，其中 19,186 条跨批次。按工作区清单的 `source` 条件导出和测试资源加载器补充的依赖归在 `depends_on` 下。查看 p4 到 Chord 和 Durable 的联系时，请同时查看这两类关系。
+- **文件摘要**中 3,071 份基于语义分析，3,579 份按职责和重复模式生成，931 份根据结构提取。每个节点的 `summarySource` 记录来源。函数和类按导出、长度或方法数筛选，动态调用与间接引用可能没有连线。
+- **7,346 个文件完成结构提取**，235 个文件缺少专用解析器。另有 264 个节点没有可确认的连线。两类清单可在报告中按 `unsupportedFiles` 和 `isolatedFiles` 查找，可能有重叠。
+- **图谱校验通过**，检查覆盖合并结果、数据格式、节点引用、架构层归属、导览与讲解行号。`tested_by` 来自静态依赖和文件命名约定，无法据此推算测试覆盖率。本次未运行 Pi 应用测试。
+
+## 图谱文件
+
+[知识图谱](knowledge-graph.json) · [逐文件讲解](code-lessons.json) · [分析与校验报告](analysis-report.json) · [增量指纹](fingerprints.json) · [元数据](meta.json) · [中文输出配置](config.json)
+
+图谱和指纹体积较大，GitHub 可能不会直接渲染完整 JSON。可在本地面板中浏览，或下载文件按 `filePath` 查询。当前配置关闭自动更新。
